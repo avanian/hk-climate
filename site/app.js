@@ -3,9 +3,17 @@
 // and re-renders on resize (ResizeObserver) or when controls change.
 
 import { computeReference, mean } from "./reference.js";
+import { QUADRANTS, crossData, symmetricDomain } from "./cross.js";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
                 "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+const QUADRANT_COLORS = {
+  [QUADRANTS[0]]: "#b2182b",
+  [QUADRANTS[1]]: "#ef8a62",
+  [QUADRANTS[2]]: "#67a9cf",
+  [QUADRANTS[3]]: "#2166ac",
+};
 
 const BASE = Date.UTC(2000, 0, 1);
 const DAY = 86400000;
@@ -95,6 +103,23 @@ function yearsInRange() {
     .map(Number)
     .filter((y) => y >= state.fromYear)
     .sort((a, b) => a - b);
+}
+
+let crossCache = null;
+function crossView() {
+  const key = `${state.fromYear}:${state.refStart}:${state.refEnd}:${state.maxYear}`;
+  if (crossCache?.key === key) return crossCache;
+  crossCache = {
+    key,
+    ...crossData(
+      state.data,
+      state.reference.temperature,
+      state.reference.humidity,
+      state.fromYear,
+      state.maxYear,
+    ),
+  };
+  return crossCache;
 }
 
 // Decade tick values inside [start, end] — used to thin crowded year axes.
@@ -391,6 +416,185 @@ function extremesChart(series, width) {
   });
 }
 
+function anomalyTitle(d, monthLabel) {
+  return `${d.year} ${monthLabel}: ` +
+    `${d.temp >= 0 ? "+" : ""}${d.temp.toFixed(1)} °C, ` +
+    `${d.humidity >= 0 ? "+" : ""}${d.humidity.toFixed(1)} % RH`;
+}
+
+function crossMonthlyChart(width) {
+  const { monthly } = crossView();
+  if (!monthly.length) return emptyChart(width, 640);
+  const latest = state.maxYear;
+  const rows = monthly.map((d) => {
+    const index = d.month - 1;
+    return {
+      ...d,
+      monthLabel: MONTHS[index],
+      column: (index % 4) + 1,
+      row: Math.floor(index / 4) + 1,
+      kind: d.year === latest ? "Latest year" : "Earlier years",
+    };
+  });
+  rows.sort((a, b) =>
+    Number(a.kind === "Latest year") - Number(b.kind === "Latest year"));
+  const monthFacets = MONTHS.map((monthLabel, index) => ({
+    monthLabel,
+    column: (index % 4) + 1,
+    row: Math.floor(index / 4) + 1,
+  }));
+  const tempDomain = symmetricDomain(monthly.map((d) => d.temp), 1);
+  const humidityDomain = symmetricDomain(monthly.map((d) => d.humidity), 5);
+  const plotWidth = Math.max(640, width);
+
+  return Plot.plot({
+    width: plotWidth,
+    height: 640,
+    marginLeft: 55,
+    marginRight: 30,
+    facet: { marginRight: 10, marginBottom: 10 },
+    fx: { domain: [1, 2, 3, 4], axis: null },
+    fy: { domain: [1, 2, 3], axis: null },
+    x: { label: "Temperature anomaly (°C)", domain: tempDomain, grid: true },
+    y: { label: "Humidity anomaly (% RH)", domain: humidityDomain, grid: true },
+    color: {
+      domain: ["Earlier years", "Latest year"],
+      range: ["#9aa5b1", "crimson"],
+      legend: true,
+      label: null,
+    },
+    marks: [
+      Plot.ruleX(monthFacets, { fx: "column", fy: "row", x: 0, stroke: "#dbe4ee" }),
+      Plot.ruleY(monthFacets, { fx: "column", fy: "row", y: 0, stroke: "#dbe4ee" }),
+      Plot.dot(rows, {
+        fx: "column",
+        fy: "row",
+        x: "temp",
+        y: "humidity",
+        fill: "kind",
+        r: (d) => (d.kind === "Latest year" ? 3.5 : 1.6),
+        fillOpacity: (d) => (d.kind === "Latest year" ? 1 : 0.45),
+        title: (d) => anomalyTitle(d, d.monthLabel),
+      }),
+      Plot.text(monthFacets, {
+        fx: "column",
+        fy: "row",
+        text: "monthLabel",
+        frameAnchor: "top-left",
+        dx: 6,
+        dy: 6,
+        fill: "#333",
+        fontSize: 10,
+      }),
+    ],
+  });
+}
+
+function crossPhaseChart(width) {
+  const { monthly } = crossView();
+  if (!monthly.length) return emptyChart(width, 460);
+  const latest = monthly
+    .filter((d) => d.year === state.maxYear)
+    .map((d) => ({ ...d, monthLabel: MONTHS[d.month - 1] }));
+  const earlier = monthly.filter((d) => d.year !== state.maxYear);
+  const tempDomain = symmetricDomain(monthly.map((d) => d.temp), 1);
+  const humidityDomain = symmetricDomain(monthly.map((d) => d.humidity), 5);
+
+  return Plot.plot({
+    width,
+    height: 460,
+    marginLeft: 55,
+    marginRight: 30,
+    x: { label: "Temperature anomaly (°C)", domain: tempDomain, grid: true },
+    y: { label: "Humidity anomaly (% RH)", domain: humidityDomain, grid: true },
+    marks: [
+      Plot.ruleX([0], { stroke: "#dbe4ee", strokeDasharray: "4,4" }),
+      Plot.ruleY([0], { stroke: "#dbe4ee", strokeDasharray: "4,4" }),
+      Plot.line(earlier, {
+        x: "temp", y: "humidity", z: "year",
+        stroke: "#9aa5b1", strokeWidth: 0.7, strokeOpacity: 0.3,
+      }),
+      Plot.line(latest, { x: "temp", y: "humidity", stroke: "crimson", strokeWidth: 2.2 }),
+      Plot.dot(latest, {
+        x: "temp", y: "humidity", fill: "crimson", r: 3,
+        title: (d) => anomalyTitle(d, d.monthLabel),
+      }),
+      Plot.text(latest.filter((d) => d.month % 3 === 1), {
+        x: "temp", y: "humidity", text: "monthLabel",
+        dx: 6, dy: -5, fill: "crimson", fontSize: 9,
+      }),
+    ],
+  });
+}
+
+function crossDensityChart(width) {
+  const { daily, monthly } = crossView();
+  if (!daily.length) return emptyChart(width, 460);
+  const latest = monthly
+    .filter((d) => d.year === state.maxYear)
+    .map((d) => ({ ...d, monthLabel: MONTHS[d.month - 1] }));
+  const tempDomain = symmetricDomain(daily.map((d) => d.temp), 1);
+  const humidityDomain = symmetricDomain(daily.map((d) => d.humidity), 5);
+
+  return Plot.plot({
+    width,
+    height: 460,
+    marginLeft: 55,
+    marginRight: 30,
+    x: { label: "Temperature anomaly (°C)", domain: tempDomain, grid: true },
+    y: { label: "Humidity anomaly (% RH)", domain: humidityDomain, grid: true },
+    color: { scheme: "Blues", legend: true, label: "Days" },
+    marks: [
+      Plot.ruleX([0], { stroke: "#dbe4ee", strokeDasharray: "4,4" }),
+      Plot.ruleY([0], { stroke: "#dbe4ee", strokeDasharray: "4,4" }),
+      Plot.dot(daily, Plot.hexbin({ fill: "count" }, {
+        x: "temp", y: "humidity", binWidth: 14, tip: true,
+      })),
+      Plot.line(latest, { x: "temp", y: "humidity", stroke: "crimson", strokeWidth: 2.2 }),
+      Plot.dot(latest, {
+        x: "temp", y: "humidity", fill: "crimson", r: 3,
+        title: (d) => anomalyTitle(d, d.monthLabel),
+      }),
+      Plot.text(latest.filter((d) => d.month % 3 === 1), {
+        x: "temp", y: "humidity", text: "monthLabel",
+        dx: 6, dy: -5, fill: "crimson", fontSize: 9,
+      }),
+    ],
+  });
+}
+
+function crossQuadrantsChart(width) {
+  const { quadrantRows } = crossView();
+  if (!quadrantRows.length) return emptyChart(width, 360);
+  const years = [...new Set(quadrantRows.map((d) => d.year))];
+
+  return Plot.plot({
+    width,
+    height: 360,
+    marginLeft: 55,
+    marginRight: 30,
+    x: {
+      label: null,
+      type: "band",
+      ticks: decadeTicks(years[0], years.at(-1)),
+      tickFormat: (v) => String(v),
+    },
+    y: { label: "Share of days (%)", percent: true, grid: true },
+    color: {
+      domain: QUADRANTS,
+      range: QUADRANTS.map((q) => QUADRANT_COLORS[q]),
+      legend: true,
+      label: null,
+    },
+    marks: [
+      Plot.barY(quadrantRows, {
+        x: "year", y: "count", fill: "quadrant", offset: "normalize",
+        title: (d) => `${d.year}: ${d.count} days (${d.quadrant})`,
+      }),
+    ],
+  });
+}
+
 for (const series of Object.values(SERIES)) {
   charts[`${series.key}-current`] = (width) => currentChart(series, width);
   charts[`${series.key}-stripes`] = (width) => stripesChart(series, width);
@@ -398,6 +602,11 @@ for (const series of Object.values(SERIES)) {
   charts[`${series.key}-heatmap`] = (width) => heatmapChart(series, width);
   charts[`${series.key}-extremes`] = (width) => extremesChart(series, width);
 }
+
+charts["cross-monthly"] = (width) => crossMonthlyChart(width);
+charts["cross-phase"] = (width) => crossPhaseChart(width);
+charts["cross-density"] = (width) => crossDensityChart(width);
+charts["cross-quadrants"] = (width) => crossQuadrantsChart(width);
 
 // --- controls -------------------------------------------------------------- //
 
@@ -467,6 +676,9 @@ function applyReference(start, end) {
     draw(`${series.key}-stripes`);
     draw(`${series.key}-monthly`);
   }
+  for (const id of ["cross-monthly", "cross-phase", "cross-density", "cross-quadrants"]) {
+    draw(id);
+  }
 }
 
 let refTimer = 0;
@@ -532,7 +744,8 @@ function wireTabs() {
       history.replaceState(null, "", `#${name}`);
     });
   });
-  activateTab(location.hash === "#humidity" ? "humidity" : "temperature");
+  const hash = location.hash.slice(1);
+  activateTab(["temperature", "humidity", "cross"].includes(hash) ? hash : "temperature");
 }
 
 function wireControls() {
