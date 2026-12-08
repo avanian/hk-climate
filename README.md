@@ -3,7 +3,8 @@
 An interactive dashboard of daily, monthly and annual air temperatures and
 mean relative humidity at the Hong Kong Observatory — with a reference period
 you can drag, warming stripes, heatmaps and very-hot / very-humid-day trends.
-Temperatures and humidity have their own tab, sharing the same chart set.
+Temperatures and humidity have their own tab, and a third tab compares their
+anomalies together.
 
 It runs as a single **Cloudflare Worker**: the Worker serves the static
 front-end, rebuilds a compact JSON dataset from the Hong Kong Observatory (HKO)
@@ -16,6 +17,7 @@ browser, so nothing is computed at request time.
 src/hko.js       fetch + merge + aggregate HKO data (Open Data API + Daily Extract + humidity CSV)
 src/index.js     Worker: cron handler, GET /api/temps, POST /api/refresh, static assets
 site/            front-end (plain HTML/CSS/JS)
+site/cross.js    temperature–humidity anomaly aggregation for the cross view
 site/vendor/     vendored d3 (ISC) and Observable Plot (ISC) for offline rendering
 test/            unit tests (node --test)
 wrangler.toml    assets + cron + KV bindings
