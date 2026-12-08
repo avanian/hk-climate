@@ -39,13 +39,18 @@ function withinPartialYear(date, period) {
   return month < period.month || (month === period.month && date.getUTCDate() <= period.day);
 }
 
-export function computeReference(data, start, end) {
+const TEMPERATURE = {
+  daily: (data, year) => data.years[year]?.mean,
+  annual: (data, year) => data.annual?.[year],
+};
+
+export function computeReference(data, start, end, series = TEMPERATURE) {
   const meanArr = new Array(366).fill(null);
   const stdArr = new Array(366).fill(null);
   for (let i = 0; i < 366; i += 1) {
     const vals = [];
     for (let y = start; y <= end; y += 1) {
-      const v = data.years[y]?.mean?.[i];
+      const v = series.daily(data, y)?.[i];
       if (v != null) vals.push(v);
     }
     if (vals.length) {
@@ -59,7 +64,7 @@ export function computeReference(data, start, end) {
   for (let mo = 0; mo < 12; mo += 1) {
     const vals = [];
     for (let y = start; y <= end; y += 1) {
-      const arr = data.years[y]?.mean;
+      const arr = series.daily(data, y);
       if (!arr) continue;
       for (let i = 0; i < 366; i += 1) {
         if (arr[i] == null) continue;
@@ -72,7 +77,8 @@ export function computeReference(data, start, end) {
 
   const annual = [];
   for (let y = start; y <= end; y += 1) {
-    if (data.annual?.[y] != null) annual.push(data.annual[y]);
+    const value = series.annual(data, y);
+    if (value != null) annual.push(value);
   }
 
   const period = observedPeriod(data);
@@ -82,7 +88,7 @@ export function computeReference(data, start, end) {
     const annualValues = [];
     const monthValues = [];
     for (let y = start; y <= end; y += 1) {
-      const arr = data.years[y]?.mean;
+      const arr = series.daily(data, y);
       if (!arr) continue;
       for (let i = 0; i < 366; i += 1) {
         const v = arr[i];

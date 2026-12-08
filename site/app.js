@@ -10,8 +10,59 @@ const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
 const BASE = Date.UTC(2000, 0, 1);
 const DAY = 86400000;
 const doyDate = (doy) => new Date(BASE + (doy - 1) * DAY);
+const monthDay = (date) => `${MONTHS[date.getUTCMonth()]} ${date.getUTCDate()}`;
 
 const el = (id) => document.getElementById(id);
+
+const SERIES = {
+  temperature: {
+    key: "temperature",
+    daily: (data, year) => data.years[year]?.mean,
+    annual: (data, year) => data.annual?.[year],
+    monthly: (data, year) => data.monthly?.values?.[year],
+    range: { low: "min", high: "max" },
+    axisLabel: "Temperature (°C)",
+    unit: "°C",
+    anomalyLabel: "Anomaly (°C)",
+    valueFormat: (v) => `${v.toFixed(1)} °C`,
+    anomalyFormat: (v) => `${v >= 0 ? "+" : ""}${v.toFixed(2)} °C`,
+    heatmapValueFormat: (v) => v.toFixed(1),
+    heatmapField: () => state.metric,
+    heatmapStep: 5,
+    heatmapReverse: true,
+    anomalyReverse: true,
+    anomalyDomain: [-3, 3],
+    stripeDomain: [-2.5, 2.5],
+    extremes: {
+      counts: "hotDays",
+      threshold: "hotThreshold",
+      axis: (value) => `Days with max ≥ ${value} °C`,
+    },
+  },
+  humidity: {
+    key: "humidity",
+    daily: (data, year) => data.years[year]?.humidity,
+    annual: (data, year) => data.annualHumidity?.[year],
+    monthly: (data, year) => data.monthly?.humidity?.[year],
+    axisLabel: "Mean relative humidity (%)",
+    unit: "%",
+    anomalyLabel: "Anomaly (% RH)",
+    valueFormat: (v) => `${Math.round(v)} %`,
+    anomalyFormat: (v) => `${v >= 0 ? "+" : ""}${v.toFixed(1)} % RH`,
+    heatmapValueFormat: (v) => String(Math.round(v)),
+    heatmapField: () => "humidity",
+    heatmapStep: 5,
+    heatmapReverse: false,
+    anomalyReverse: false,
+    anomalyDomain: [-10, 10],
+    stripeDomain: [-6, 6],
+    extremes: {
+      counts: "humidDays",
+      threshold: "humidThreshold",
+      axis: (value) => `Days with mean RH ≥ ${value} %`,
+    },
+  },
+};
 
 const state = {
   data: null,
@@ -22,9 +73,11 @@ const state = {
   showRange: true,
   refStart: 1991,
   refEnd: 2020,
-  clim: null,
-  heatmapStart: 1,
-  heatmapEnd: 12,
+  reference: {},
+  heatmap: {
+    temperature: { start: 1, end: 12 },
+    humidity: { start: 1, end: 12 },
+  },
 };
 
 function linearTrend(xs, ys) {
@@ -90,10 +143,16 @@ function watch(id) {
 
 // --- charts ---------------------------------------------------------------- //
 
-charts.current = (width) => {
-  const { data, clim } = state;
+function emptyChart(width, height = 120) {
+  return Plot.plot({ width, height });
+}
+
+function currentChart(series, width) {
+  const { data } = state;
+  const clim = state.reference[series.key];
   const cur = data.years[state.maxYear];
-  if (!cur) return Plot.plot({ width, height: 120 });
+  const values = series.daily(data, state.maxYear);
+  if (!cur || !values || !clim) return emptyChart(width);
 
   const normal = [];
   for (let i = 0; i < 366; i += 1) {
@@ -108,9 +167,14 @@ charts.current = (width) => {
 
   const points = [];
   for (let i = 0; i < 366; i += 1) {
-    const m = cur.mean[i];
-    if (m == null) continue;
-    points.push({ date: doyDate(i + 1), mean: m, max: cur.max[i], min: cur.min[i] });
+    const value = values[i];
+    if (value == null) continue;
+    const point = { date: doyDate(i + 1), value };
+    if (series.range) {
+      point.low = cur[series.range.low][i];
+      point.high = cur[series.range.high][i];
+    }
+    points.push(point);
   }
 
   const marks = [
@@ -118,82 +182,59 @@ charts.current = (width) => {
     Plot.areaY(normal, { x: "date", y1: "lo1", y2: "hi1", fill: "#9aa5b1", fillOpacity: 0.28 }),
     Plot.lineY(normal, { x: "date", y: "mean", stroke: "#333", strokeWidth: 1 }),
   ];
-  if (state.showRange) {
-    marks.push(Plot.areaY(points, { x: "date", y1: "min", y2: "max", fill: "coral", fillOpacity: 0.18 }));
+  if (series.range && state.showRange) {
+    marks.push(Plot.areaY(points, { x: "date", y1: "low", y2: "high", fill: "coral", fillOpacity: 0.18 }));
   }
-  marks.push(Plot.lineY(points, { x: "date", y: "mean", stroke: "crimson", strokeWidth: 2.2, tip: true }));
+  marks.push(Plot.lineY(points, {
+    x: "date", y: "value", stroke: "crimson", strokeWidth: 2.2,
+    tip: { format: { x: monthDay, y: series.valueFormat } },
+  }));
 
   return Plot.plot({
     width,
     height: 380,
     marginLeft: 55,
     marginRight: 20,
-    x: { label: null },
-    y: { label: "Temperature (°C)", grid: true },
+    x: { label: null, tickFormat: (d) => MONTHS[d.getUTCMonth()] },
+    y: { label: series.axisLabel, grid: true },
     marks,
   });
-};
+}
 
-charts.overlay = (width) => {
-  const { data, metric } = state;
-  const years = yearsInRange();
-  const points = [];
-  for (const y of years) {
-    const arr = data.years[y][metric] ?? [];
-    for (let i = 0; i < arr.length; i += 1) {
-      if (arr[i] != null) points.push({ date: doyDate(i + 1), value: arr[i], year: y });
-    }
-  }
-  const latest = years.at(-1);
-
-  return Plot.plot({
-    width,
-    height: 420,
-    marginLeft: 55,
-    marginRight: 30,
-    x: { label: null },
-    y: { label: `Daily ${metric} temperature (°C)`, grid: true },
-    color: { scheme: "viridis", legend: true, label: "Year" },
-    marks: [
-      Plot.lineY(points, {
-        x: "date", y: "value", z: "year", stroke: "year",
-        strokeWidth: (d) => (d.year === latest ? 2.2 : 0.7),
-        strokeOpacity: (d) => (d.year === latest ? 1 : 0.35),
-      }),
-    ],
-  });
-};
-
-charts.heatmap = (width) => {
-  const { data, metric, heatmapStart, heatmapEnd } = state;
-  const ys = yearsInRange();
+function heatmapChart(series, width) {
+  const { data } = state;
+  const field = series.heatmapField();
+  const range = state.heatmap[series.key];
+  const ys = yearsInRange().filter((y) =>
+    (data.years[y]?.[field] ?? []).some((v) => v != null));
+  if (!ys.length) return emptyChart(width);
   const cells = [];
 
-  // Temperature is not an anomaly, so map it linearly across the tightest
-  // multiples of 5 that cover the values shown. A diverging scheme would put
-  // the pivot (0) in the middle of the ramp, so force type:"linear" to treat
-  // RdYlBu as a plain sequential interpolator. Compute the extent over all
-  // months so the colours stay stable while the month slider moves.
+  // Daily values are not anomalies, so map them linearly across the tightest
+  // multiples of the step that cover the values shown. A diverging scheme
+  // would put the pivot (0) in the middle of the ramp, so force type:"linear"
+  // to treat RdYlBu as a plain sequential interpolator. Compute the extent
+  // over all months so the colours stay stable while the month slider moves.
   let vmin = Infinity;
   let vmax = -Infinity;
   for (const y of ys) {
-    const arr = data.years[y][metric] ?? [];
+    const arr = data.years[y][field] ?? [];
     for (let i = 0; i < arr.length; i += 1) {
       const v = arr[i];
       if (v == null) continue;
       if (v < vmin) vmin = v;
       if (v > vmax) vmax = v;
-      const d = doyDate(i + 1);
-      const month = d.getUTCMonth() + 1;
-      if (month < heatmapStart || month > heatmapEnd) continue;
-      cells.push({ year: y, date: d, value: v });
+      const date = doyDate(i + 1);
+      const month = date.getUTCMonth() + 1;
+      if (month < range.start || month > range.end) continue;
+      cells.push({ year: y, date, value: v });
     }
   }
-  let lo = Math.floor(vmin / 5) * 5;
-  let hi = Math.ceil(vmax / 5) * 5;
+  let lo = Math.floor(vmin / series.heatmapStep) * series.heatmapStep;
+  let hi = Math.ceil(vmax / series.heatmapStep) * series.heatmapStep;
   if (!Number.isFinite(lo) || !Number.isFinite(hi) || hi <= lo) {
     lo = 0;
-    hi = 5;
+    hi = series.heatmapStep;
   }
 
   return Plot.plot({
@@ -212,21 +253,39 @@ charts.heatmap = (width) => {
       ticks: decadeTicks(ys[0], ys.at(-1)),
       tickFormat: (v) => String(v),
     },
-    color: { type: "linear", scheme: "RdYlBu", reverse: true, domain: [lo, hi], legend: true, label: "°C" },
+    color: {
+      type: "linear",
+      scheme: "RdYlBu",
+      reverse: series.heatmapReverse,
+      domain: [lo, hi],
+      legend: true,
+      label: series.unit,
+    },
     marks: [
-      Plot.cell(cells, { x: "date", y: "year", fill: "value", inset: 0, tip: true }),
+      Plot.cell(cells, {
+        x: "date", y: "year", fill: "value", inset: 0,
+        tip: {
+          format: {
+            x: monthDay,
+            y: (v) => String(v),
+            fill: series.heatmapValueFormat,
+          },
+        },
+      }),
     ],
   });
-};
+}
 
-charts.stripes = (width) => {
+function stripesChart(series, width) {
   const { data } = state;
-  const years = yearsInRange().filter((y) => data.annual[y] != null);
-  const base = state.clim?.annualMean ?? mean(years.map((y) => data.annual[y]));
-  const currentBase = state.clim?.partialAnnualMean ?? base;
+  const clim = state.reference[series.key];
+  const years = yearsInRange().filter((y) => series.annual(data, y) != null);
+  if (!years.length) return emptyChart(width, 150);
+  const base = clim?.annualMean ?? mean(years.map((y) => series.annual(data, y)));
+  const currentBase = clim?.partialAnnualMean ?? base;
   const stripes = years.map((y) => ({
     year: y,
-    anomaly: data.annual[y] - (y === state.maxYear ? currentBase : base),
+    anomaly: series.annual(data, y) - (y === state.maxYear ? currentBase : base),
   }));
 
   return Plot.plot({
@@ -236,22 +295,85 @@ charts.stripes = (width) => {
     marginRight: 20,
     x: { label: null, ticks: decadeTicks(years[0], years.at(-1)) },
     y: { axis: null, domain: [0, 1] },
-    color: { scheme: "RdBu", reverse: true, domain: [-2.5, 2.5], legend: true, label: "Anomaly (°C)" },
+    color: {
+      scheme: "RdBu",
+      reverse: series.anomalyReverse,
+      domain: series.stripeDomain,
+      legend: true,
+      label: series.anomalyLabel,
+    },
     marks: [
       Plot.rect(stripes, {
         x1: "year", x2: (d) => d.year + 1, y1: 0, y2: 1, fill: "anomaly",
-        title: (d) => `${d.year}: ${d.anomaly >= 0 ? "+" : ""}${d.anomaly.toFixed(2)} °C`,
+        title: (d) => `${d.year}: ${series.anomalyFormat(d.anomaly)}`,
       }),
     ],
   });
-};
+}
 
-charts.hot = (width) => {
+function monthlyChart(series, width) {
   const { data } = state;
-  const years = yearsInRange().filter((y) => data.hotDays[y] != null);
-  const hot = years.map((y) => ({ year: y, count: data.hotDays[y] }));
-  const { slope, intercept } = linearTrend(years, hot.map((d) => d.count));
+  const clim = state.reference[series.key];
+  if (!clim) return emptyChart(width, 460);
+  const cells = [];
+  for (const y of yearsInRange()) {
+    const vals = series.monthly(data, y) ?? [];
+    for (let m = 0; m < 12; m += 1) {
+      const partMonth = y === state.maxYear && clim.period && m + 1 === clim.period.month;
+      const normal = partMonth
+        ? clim.partialMonthlyNormal[m]
+        : clim.monthlyNormal[m];
+      if (vals[m] != null && normal != null) {
+        cells.push({ month: m + 1, year: y, anomaly: vals[m] - normal });
+      }
+    }
+  }
+  if (!cells.length) return emptyChart(width, 460);
+  const years = [...new Set(cells.map((d) => d.year))];
+
+  return Plot.plot({
+    width,
+    height: 460,
+    marginLeft: 55,
+    marginRight: 20,
+    x: { label: null, type: "band", tickFormat: (m) => MONTHS[m - 1] },
+    y: {
+      label: null,
+      type: "band",
+      ticks: decadeTicks(years[0], years.at(-1)),
+      tickFormat: (v) => String(v),
+    },
+    color: {
+      scheme: "RdBu",
+      reverse: series.anomalyReverse,
+      domain: series.anomalyDomain,
+      legend: true,
+      label: series.anomalyLabel,
+    },
+    marks: [
+      Plot.cell(cells, {
+        x: "month", y: "year", fill: "anomaly", inset: 0,
+        tip: {
+          format: {
+            x: (m) => MONTHS[m - 1],
+            y: (v) => String(v),
+            fill: series.anomalyFormat,
+          },
+        },
+      }),
+    ],
+  });
+}
+
+function extremesChart(series, width) {
+  const { data } = state;
+  const counts = data[series.extremes.counts] ?? {};
+  const years = yearsInRange().filter((y) => counts[y] != null);
+  if (!years.length) return emptyChart(width, 340);
+  const values = years.map((y) => ({ year: y, count: counts[y] }));
+  const { slope, intercept } = linearTrend(years, values.map((d) => d.count));
   const trend = years.map((y) => ({ year: y, count: intercept + slope * y }));
+  const threshold = data.meta[series.extremes.threshold];
 
   return Plot.plot({
     width,
@@ -264,61 +386,37 @@ charts.hot = (width) => {
       ticks: decadeTicks(years[0], years.at(-1)),
       tickFormat: (v) => String(v),
     },
-    y: { label: "Days with max ≥ 30 °C", grid: true },
+    y: { label: series.extremes.axis(threshold), grid: true },
     color: { scheme: "viridis", legend: true, label: "Year" },
     marks: [
-      Plot.barY(hot, { x: "year", y: "count", fill: "year", tip: true }),
+      Plot.barY(values, { x: "year", y: "count", fill: "year", tip: true }),
       Plot.lineY(trend, { x: "year", y: "count", stroke: "crimson", strokeWidth: 2, strokeDasharray: "5,4" }),
     ],
   });
-};
+}
 
-charts.monthly = (width) => {
-  const { data } = state;
-  const ys = yearsInRange();
-  const cells = [];
-  const period = state.clim.period;
-  for (const y of ys) {
-    const vals = data.monthly.values[y] ?? [];
-    for (let m = 0; m < 12; m += 1) {
-      const partMonth = y === state.maxYear && period && m + 1 === period.month;
-      const normal = partMonth
-        ? state.clim.partialMonthlyNormal[m]
-        : state.clim.monthlyNormal[m];
-      if (vals[m] != null && normal != null) {
-        cells.push({ month: m + 1, year: y, anomaly: vals[m] - normal });
-      }
-    }
-  }
-
-  return Plot.plot({
-    width,
-    height: 460,
-    marginLeft: 55,
-    marginRight: 20,
-    x: { label: null, type: "band", tickFormat: (m) => MONTHS[m - 1] },
-    y: {
-      label: null,
-      type: "band",
-      ticks: decadeTicks(ys[0], ys.at(-1)),
-      tickFormat: (v) => String(v),
-    },
-    color: { scheme: "RdBu", reverse: true, domain: [-3, 3], legend: true, label: "Anomaly (°C)" },
-    marks: [
-      Plot.cell(cells, { x: "month", y: "year", fill: "anomaly", inset: 0, tip: true }),
-    ],
-  });
-};
+for (const series of Object.values(SERIES)) {
+  charts[`${series.key}-current`] = (width) => currentChart(series, width);
+  charts[`${series.key}-stripes`] = (width) => stripesChart(series, width);
+  charts[`${series.key}-monthly`] = (width) => monthlyChart(series, width);
+  charts[`${series.key}-heatmap`] = (width) => heatmapChart(series, width);
+  charts[`${series.key}-extremes`] = (width) => extremesChart(series, width);
+}
 
 // --- controls -------------------------------------------------------------- //
 
 function updateRefText() {
-  el("current-title").textContent =
-    `Latest year vs the ${state.refStart}–${state.refEnd} normal`;
-  el("monthly-title").textContent =
-    `Monthly temperature anomaly vs ${state.refStart}–${state.refEnd}`;
+  const period = `${state.refStart}–${state.refEnd}`;
+  el("temperature-current-title").textContent =
+    `Latest year vs the ${period} normal`;
+  el("temperature-monthly-title").textContent =
+    `Monthly temperature anomaly vs ${period}`;
+  el("humidity-current-title").textContent =
+    `Latest year vs the ${period} normal`;
+  el("humidity-monthly-title").textContent =
+    `Monthly humidity anomaly vs ${period}`;
   el("ref-note").innerHTML =
-    `Normals and anomalies use <strong>${state.refStart}–${state.refEnd}</strong>.`;
+    `Normals and anomalies use <strong>${period}</strong>.`;
 }
 
 function updateRefFill() {
@@ -334,15 +432,18 @@ function updateRefFill() {
   fill.style.width = `${Math.max(0, right - left)}%`;
 }
 
-function updateHeatmapFill() {
+function updateHeatmapFill(seriesKey) {
+  const { start, end } = state.heatmap[seriesKey];
   const span = 11;
-  const a = Number(el("hm-start").value);
-  const b = Number(el("hm-end").value);
-  const left = ((a - 1) / span) * 100;
-  const right = ((b - 1) / span) * 100;
-  const fill = el("hm-fill");
-  fill.style.left = `${left}%`;
-  fill.style.width = `${Math.max(0, right - left)}%`;
+  const fill = el(`hm-fill-${seriesKey}`);
+  fill.style.left = `${((start - 1) / span) * 100}%`;
+  fill.style.width = `${Math.max(0, ((end - start) / span) * 100)}%`;
+}
+
+function updateHeatmapText(seriesKey) {
+  const { start, end } = state.heatmap[seriesKey];
+  el(`hm-out-${seriesKey}`).textContent =
+    start === end ? MONTHS[start - 1] : `${MONTHS[start - 1]}–${MONTHS[end - 1]}`;
 }
 
 function clampYear(v) {
@@ -356,14 +457,20 @@ function applyReference(start, end) {
 
   state.refStart = s;
   state.refEnd = e;
-  state.clim = computeReference(state.data, s, e);
+  for (const series of Object.values(SERIES)) {
+    state.reference[series.key] = computeReference(state.data, s, e, series);
+  }
 
   el("ref-start").value = String(s);
   el("ref-end").value = String(e);
   el("ref-out").textContent = `${s}–${e}`;
   updateRefFill();
   updateRefText();
-  ["current", "stripes", "monthly"].forEach(draw);
+  for (const series of Object.values(SERIES)) {
+    draw(`${series.key}-current`);
+    draw(`${series.key}-stripes`);
+    draw(`${series.key}-monthly`);
+  }
 }
 
 let refTimer = 0;
@@ -385,22 +492,23 @@ function onRefInput(which) {
   scheduleReference();
 }
 
-let hmTimer = 0;
-function scheduleHeatmap() {
-  clearTimeout(hmTimer);
-  hmTimer = setTimeout(() => draw("heatmap"), 120);
+const heatmapTimers = {};
+function scheduleHeatmap(seriesKey) {
+  clearTimeout(heatmapTimers[seriesKey]);
+  heatmapTimers[seriesKey] = setTimeout(() => draw(`${seriesKey}-heatmap`), 120);
 }
 
-function onHeatmapInput(which) {
-  let a = Number(el("hm-start").value);
-  let b = Number(el("hm-end").value);
-  if (which === "start" && a > b) { a = b; el("hm-start").value = String(a); }
-  if (which === "end" && b < a) { b = a; el("hm-end").value = String(b); }
-  state.heatmapStart = a;
-  state.heatmapEnd = b;
-  el("hm-out").textContent = a === b ? MONTHS[a - 1] : `${MONTHS[a - 1]}–${MONTHS[b - 1]}`;
-  updateHeatmapFill();
-  scheduleHeatmap();
+function onHeatmapInput(seriesKey, which) {
+  const range = state.heatmap[seriesKey];
+  let a = Number(el(`hm-start-${seriesKey}`).value);
+  let b = Number(el(`hm-end-${seriesKey}`).value);
+  if (which === "start" && a > b) { a = b; el(`hm-start-${seriesKey}`).value = String(a); }
+  if (which === "end" && b < a) { b = a; el(`hm-end-${seriesKey}`).value = String(b); }
+  range.start = a;
+  range.end = b;
+  updateHeatmapText(seriesKey);
+  updateHeatmapFill(seriesKey);
+  scheduleHeatmap(seriesKey);
 }
 
 function activateTab(name) {
@@ -428,24 +536,24 @@ function wireTabs() {
       history.replaceState(null, "", `#${name}`);
     });
   });
-  activateTab(location.hash === "#years" ? "years" : "summary");
+  activateTab(location.hash === "#humidity" ? "humidity" : "temperature");
 }
 
 function wireControls() {
   el("from-year").addEventListener("input", (e) => {
     state.fromYear = Number(e.target.value);
     el("from-year-out").textContent = String(state.fromYear);
-    ["overlay", "heatmap", "stripes", "hot", "monthly"].forEach(draw);
+    Object.keys(charts).forEach(draw);
   });
 
   el("metric").addEventListener("change", (e) => {
     state.metric = e.target.value;
-    ["overlay", "heatmap"].forEach(draw);
+    draw("temperature-heatmap");
   });
 
   el("show-range").addEventListener("change", (e) => {
     state.showRange = e.target.checked;
-    draw("current");
+    draw("temperature-current");
   });
 
   el("refresh").addEventListener("click", async () => {
@@ -456,8 +564,10 @@ function wireControls() {
 
   el("ref-start").addEventListener("input", () => onRefInput("start"));
   el("ref-end").addEventListener("input", () => onRefInput("end"));
-  el("hm-start").addEventListener("input", () => onHeatmapInput("start"));
-  el("hm-end").addEventListener("input", () => onHeatmapInput("end"));
+  for (const seriesKey of Object.keys(state.heatmap)) {
+    el(`hm-start-${seriesKey}`).addEventListener("input", () => onHeatmapInput(seriesKey, "start"));
+    el(`hm-end-${seriesKey}`).addEventListener("input", () => onHeatmapInput(seriesKey, "end"));
+  }
 }
 
 // --- bootstrap ------------------------------------------------------------- //
@@ -490,7 +600,9 @@ async function main() {
 
     state.refStart = 1991;
     state.refEnd = 2020;
-    state.clim = computeReference(state.data, 1991, 2020);
+    for (const series of Object.values(SERIES)) {
+      state.reference[series.key] = computeReference(state.data, 1991, 2020, series);
+    }
     el("ref-start").value = "1991";
     el("ref-end").value = "2020";
 
@@ -500,9 +612,16 @@ async function main() {
 
     updateRefFill();
     el("ref-out").textContent = "1991–2020";
-    updateHeatmapFill();
-    el("hm-out").textContent = "Jan–Dec";
+    for (const seriesKey of Object.keys(state.heatmap)) {
+      updateHeatmapFill(seriesKey);
+      updateHeatmapText(seriesKey);
+    }
     updateRefText();
+
+    if (meta.humidityFirst) {
+      el("humidity-note").textContent =
+        `Daily mean relative humidity at the Hong Kong Observatory is available from ${meta.humidityFirst}.`;
+    }
 
     if (["localhost", "127.0.0.1"].includes(window.location.hostname)) {
       el("refresh").hidden = false;
