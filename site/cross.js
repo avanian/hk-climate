@@ -105,7 +105,7 @@ export function quadrantRows(daily) {
 export function crossData(data, temperature, humidity, fromYear, maxYear) {
   const monthly = monthlyAnomalies(data, temperature, humidity, fromYear, maxYear);
   const daily = dailyAnomalies(data, temperature, humidity, fromYear);
-  return { monthly, daily, quadrantRows: quadrantRows(daily) };
+  return { monthly, quadrantRows: quadrantRows(daily) };
 }
 
 export function symmetricDomain(values, step = 1) {

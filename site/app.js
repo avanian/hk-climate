@@ -490,42 +490,6 @@ function crossMonthlyChart(width) {
   });
 }
 
-function crossDensityChart(width) {
-  const { daily, monthly } = crossView();
-  if (!daily.length) return emptyChart(width, 460);
-  const latest = monthly
-    .filter((d) => d.year === state.maxYear)
-    .map((d) => ({ ...d, monthLabel: MONTHS[d.month - 1] }));
-  const tempDomain = symmetricDomain(daily.map((d) => d.temp), 1);
-  const humidityDomain = symmetricDomain(daily.map((d) => d.humidity), 5);
-
-  return Plot.plot({
-    width,
-    height: 460,
-    marginLeft: 55,
-    marginRight: 30,
-    x: { label: "Temperature anomaly (°C)", domain: tempDomain, grid: true },
-    y: { label: "Humidity anomaly (% RH)", domain: humidityDomain, grid: true },
-    color: { scheme: "Blues", legend: true, label: "Days" },
-    marks: [
-      Plot.ruleX([0], { stroke: "#dbe4ee", strokeDasharray: "4,4" }),
-      Plot.ruleY([0], { stroke: "#dbe4ee", strokeDasharray: "4,4" }),
-      Plot.dot(daily, Plot.hexbin({ fill: "count" }, {
-        x: "temp", y: "humidity", binWidth: 14, tip: true,
-      })),
-      Plot.line(latest, { x: "temp", y: "humidity", stroke: "crimson", strokeWidth: 2.2 }),
-      Plot.dot(latest, {
-        x: "temp", y: "humidity", fill: "crimson", r: 3,
-        title: (d) => anomalyTitle(d, d.monthLabel),
-      }),
-      Plot.text(latest.filter((d) => d.month % 3 === 1), {
-        x: "temp", y: "humidity", text: "monthLabel",
-        dx: 6, dy: -5, fill: "crimson", fontSize: 9,
-      }),
-    ],
-  });
-}
-
 function crossQuadrantsChart(width) {
   const { quadrantRows } = crossView();
   if (!quadrantRows.length) return emptyChart(width, 360);
@@ -567,7 +531,6 @@ for (const series of Object.values(SERIES)) {
 }
 
 charts["cross-monthly"] = (width) => crossMonthlyChart(width);
-charts["cross-density"] = (width) => crossDensityChart(width);
 charts["cross-quadrants"] = (width) => crossQuadrantsChart(width);
 
 // --- controls -------------------------------------------------------------- //
@@ -638,7 +601,7 @@ function applyReference(start, end) {
     draw(`${series.key}-stripes`);
     draw(`${series.key}-monthly`);
   }
-  for (const id of ["cross-monthly", "cross-density", "cross-quadrants"]) {
+  for (const id of ["cross-monthly", "cross-quadrants"]) {
     draw(id);
   }
 }
