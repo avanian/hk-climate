@@ -490,43 +490,6 @@ function crossMonthlyChart(width) {
   });
 }
 
-function crossPhaseChart(width) {
-  const { monthly } = crossView();
-  if (!monthly.length) return emptyChart(width, 460);
-  const latest = monthly
-    .filter((d) => d.year === state.maxYear)
-    .map((d) => ({ ...d, monthLabel: MONTHS[d.month - 1] }));
-  const earlier = monthly.filter((d) => d.year !== state.maxYear);
-  const tempDomain = symmetricDomain(monthly.map((d) => d.temp), 1);
-  const humidityDomain = symmetricDomain(monthly.map((d) => d.humidity), 5);
-
-  return Plot.plot({
-    width,
-    height: 460,
-    marginLeft: 55,
-    marginRight: 30,
-    x: { label: "Temperature anomaly (°C)", domain: tempDomain, grid: true },
-    y: { label: "Humidity anomaly (% RH)", domain: humidityDomain, grid: true },
-    marks: [
-      Plot.ruleX([0], { stroke: "#dbe4ee", strokeDasharray: "4,4" }),
-      Plot.ruleY([0], { stroke: "#dbe4ee", strokeDasharray: "4,4" }),
-      Plot.line(earlier, {
-        x: "temp", y: "humidity", z: "year",
-        stroke: "#9aa5b1", strokeWidth: 0.7, strokeOpacity: 0.3,
-      }),
-      Plot.line(latest, { x: "temp", y: "humidity", stroke: "crimson", strokeWidth: 2.2 }),
-      Plot.dot(latest, {
-        x: "temp", y: "humidity", fill: "crimson", r: 3,
-        title: (d) => anomalyTitle(d, d.monthLabel),
-      }),
-      Plot.text(latest.filter((d) => d.month % 3 === 1), {
-        x: "temp", y: "humidity", text: "monthLabel",
-        dx: 6, dy: -5, fill: "crimson", fontSize: 9,
-      }),
-    ],
-  });
-}
-
 function crossDensityChart(width) {
   const { daily, monthly } = crossView();
   if (!daily.length) return emptyChart(width, 460);
@@ -604,7 +567,6 @@ for (const series of Object.values(SERIES)) {
 }
 
 charts["cross-monthly"] = (width) => crossMonthlyChart(width);
-charts["cross-phase"] = (width) => crossPhaseChart(width);
 charts["cross-density"] = (width) => crossDensityChart(width);
 charts["cross-quadrants"] = (width) => crossQuadrantsChart(width);
 
@@ -676,7 +638,7 @@ function applyReference(start, end) {
     draw(`${series.key}-stripes`);
     draw(`${series.key}-monthly`);
   }
-  for (const id of ["cross-monthly", "cross-phase", "cross-density", "cross-quadrants"]) {
+  for (const id of ["cross-monthly", "cross-density", "cross-quadrants"]) {
     draw(id);
   }
 }
