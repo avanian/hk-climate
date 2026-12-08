@@ -29,8 +29,6 @@ const SERIES = {
     heatmapValueFormat: (v) => v.toFixed(1),
     heatmapField: () => state.metric,
     heatmapStep: 5,
-    heatmapReverse: true,
-    anomalyReverse: true,
     anomalyDomain: [-3, 3],
     stripeDomain: [-2.5, 2.5],
     extremes: {
@@ -52,8 +50,6 @@ const SERIES = {
     heatmapValueFormat: (v) => String(Math.round(v)),
     heatmapField: () => "humidity",
     heatmapStep: 5,
-    heatmapReverse: false,
-    anomalyReverse: false,
     anomalyDomain: [-10, 10],
     stripeDomain: [-6, 6],
     extremes: {
@@ -256,7 +252,7 @@ function heatmapChart(series, width) {
     color: {
       type: "linear",
       scheme: "RdYlBu",
-      reverse: series.heatmapReverse,
+      reverse: true,
       domain: [lo, hi],
       legend: true,
       label: series.unit,
@@ -297,7 +293,7 @@ function stripesChart(series, width) {
     y: { axis: null, domain: [0, 1] },
     color: {
       scheme: "RdBu",
-      reverse: series.anomalyReverse,
+      reverse: true,
       domain: series.stripeDomain,
       legend: true,
       label: series.anomalyLabel,
@@ -345,7 +341,7 @@ function monthlyChart(series, width) {
     },
     color: {
       scheme: "RdBu",
-      reverse: series.anomalyReverse,
+      reverse: true,
       domain: series.anomalyDomain,
       legend: true,
       label: series.anomalyLabel,
