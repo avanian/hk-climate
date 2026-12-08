@@ -9,14 +9,14 @@ const close = (actual, expected) =>
     `expected ${actual} to be close to ${expected}`,
   );
 
-function yearSeries(year, valueForDate) {
-  const mean = new Array(366).fill(null);
+function yearSeries(year, valueForDate, field = "mean") {
+  const values = new Array(366).fill(null);
   for (let i = 0; i < 366; i += 1) {
     const date = new Date(Date.UTC(year, 0, i + 1));
     if (date.getUTCFullYear() !== year) continue;
-    mean[i] = valueForDate(date);
+    values[i] = valueForDate(date);
   }
-  return { mean };
+  return { [field]: values };
 }
 
 test("observedPeriod parses the latest observation date", () => {
@@ -69,6 +69,25 @@ test("partial reference means include 29 February in leap reference years", () =
   // 31 January + 29 February days = 60 days.
   close(ref.partialAnnualMean, 5 / 60);
   close(ref.partialMonthlyNormal[1], 5 / 29);
+});
+
+test("computeReference reads a humidity series through its accessors", () => {
+  const data = {
+    meta: { latest: "2026-12-07" },
+    years: { 1991: yearSeries(1991, () => 80, "humidity") },
+    annualHumidity: { 1991: 80 },
+  };
+  const humidity = {
+    daily: (d, year) => d.years[year]?.humidity,
+    annual: (d, year) => d.annualHumidity?.[year],
+  };
+
+  const ref = computeReference(data, 1991, 1991, humidity);
+
+  close(ref.mean[0], 80);
+  close(ref.std[0], 0);
+  close(ref.annualMean, 80);
+  close(ref.partialAnnualMean, 80);
 });
 
 test("computeReference leaves partial means null without a latest date", () => {

@@ -2,7 +2,7 @@
   "name": "hk-climate",
   "version": "0.1.0",
   "private": true,
-  "description": "Interactive Hong Kong Observatory seasonal temperature dashboard on Cloudflare Workers.",
+  "description": "Interactive Hong Kong Observatory seasonal temperature and humidity dashboard on Cloudflare Workers.",
   "license": "AGPL-3.0-or-later",
   "type": "module",
   "engines": {
