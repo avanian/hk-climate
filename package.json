@@ -20,6 +20,6 @@
     "kv:create": "wrangler kv namespace create TEMPS"
   },
   "devDependencies": {
-    "wrangler": "^4.176.0"
+    "wrangler": "^4.177.0"
   }
 }
